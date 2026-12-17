@@ -1,6 +1,11 @@
 
+
 # Import patch to mock functions during testing
 from unittest.mock import patch
+
+# Import pytest and SimpleNamespace
+import pytest
+from types import SimpleNamespace
 
 # Import FastAPI TestClient
 from fastapi.testclient import TestClient
@@ -8,8 +13,43 @@ from fastapi.testclient import TestClient
 # Import our FastAPI application
 from backend.main import app
 
+# Import authentication dependency
+from backend.services.auth_service import get_current_user
+
+
 # Create a test client
 client = TestClient(app)
+
+
+# --------------------------------------------------
+# MOCK AUTHENTICATED USER FOR API FUNCTIONAL TESTS
+# --------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def mock_authenticated_user():
+    # Create a sample authenticated user
+    user = SimpleNamespace(
+        id=1,
+        full_name="Test User",
+        email="testuser@example.com",
+        is_active=True
+    )
+
+    # Save any existing dependency override
+    previous_override = app.dependency_overrides.get(get_current_user)
+
+    # Override authentication for these functional tests
+    app.dependency_overrides[get_current_user] = lambda: user
+
+    yield
+
+    # Restore the original dependency override
+    if previous_override is not None:
+        app.dependency_overrides[get_current_user] = previous_override
+    else:
+        app.dependency_overrides.pop(get_current_user, None)
+
+
 
 
 # --------------------------------------------------

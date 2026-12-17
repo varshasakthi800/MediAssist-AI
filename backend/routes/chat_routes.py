@@ -1,7 +1,9 @@
-from fastapi import APIRouter, HTTPException
+
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
 
 from backend.services.ai_service import generate_response
+from backend.services.auth_service import get_current_user
 
 
 # Create a router for chat-related endpoints
@@ -19,9 +21,12 @@ class ChatResponse(BaseModel):
     status: str
 
 
-# Chat endpoint - generates AI responses
+# Chat endpoint - requires authentication
 @router.post("/chat", response_model=ChatResponse)
-def chat(request: ChatRequest):
+def chat(
+    request: ChatRequest,
+    current_user=Depends(get_current_user)
+):
 
     try:
         # Generate response using the AI model

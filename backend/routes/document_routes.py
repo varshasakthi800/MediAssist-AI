@@ -1,20 +1,38 @@
+
 import traceback
 
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form
+from fastapi import (
+    APIRouter,
+    HTTPException,
+    UploadFile,
+    File,
+    Form,
+    Depends
+)
 
 from backend.models.document_models import DocumentQuestionRequest
-from backend.services.pdf_service import extract_text_from_pdf, extract_pages_from_pdf
-from backend.services.rag_service import answer_from_document, answer_from_document_top3
+from backend.services.pdf_service import (
+    extract_text_from_pdf,
+    extract_pages_from_pdf
+)
+from backend.services.rag_service import (
+    answer_from_document,
+    answer_from_document_top3
+)
 from backend.services.text_service import chunk_pages
+from backend.services.auth_service import get_current_user
 
 
 # Create a router for document-related endpoints
 router = APIRouter()
 
 
-# PDF upload endpoint
+# PDF upload endpoint - requires authentication
 @router.post("/upload-pdf")
-async def upload_pdf(file: UploadFile = File(...)):
+async def upload_pdf(
+    file: UploadFile = File(...),
+    current_user=Depends(get_current_user)
+):
 
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(
@@ -52,8 +70,12 @@ async def upload_pdf(file: UploadFile = File(...)):
 
 
 # API endpoint for asking questions about medical documents
+# Requires authentication
 @router.post("/ask-document")
-def ask_document(request: DocumentQuestionRequest):
+def ask_document(
+    request: DocumentQuestionRequest,
+    current_user=Depends(get_current_user)
+):
 
     try:
         question = request.question
@@ -79,10 +101,12 @@ def ask_document(request: DocumentQuestionRequest):
 
 
 # API endpoint for analyzing uploaded medical PDFs
+# Requires authentication
 @router.post("/analyze-pdf")
 async def analyze_pdf(
     file: UploadFile = File(...),
-    question: str = Form(..., min_length=1, max_length=500)
+    question: str = Form(..., min_length=1, max_length=500),
+    current_user=Depends(get_current_user)
 ):
 
     try:
