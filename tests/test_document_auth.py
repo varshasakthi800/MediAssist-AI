@@ -1,22 +1,49 @@
 
 import pytest
+from unittest.mock import MagicMock
 from fastapi.testclient import TestClient
 from types import SimpleNamespace
 
 from backend.services.auth_service import get_current_user
+from backend.database.database import get_db
 from backend.routes import document_routes
-
 from backend.main import app
 
 
-# Create a test client
+# --------------------------------------------------
+# TEST CLIENT
+# --------------------------------------------------
+
 @pytest.fixture
 def client():
     with TestClient(app) as test_client:
         yield test_client
 
 
-# Send requests to document endpoints
+# --------------------------------------------------
+# MOCK DATABASE SESSION
+# --------------------------------------------------
+
+@pytest.fixture
+def mock_database_session():
+    mock_db = MagicMock()
+
+    previous_override = app.dependency_overrides.get(get_db)
+
+    app.dependency_overrides[get_db] = lambda: mock_db
+
+    yield mock_db
+
+    if previous_override is not None:
+        app.dependency_overrides[get_db] = previous_override
+    else:
+        app.dependency_overrides.pop(get_db, None)
+
+
+# --------------------------------------------------
+# SEND DOCUMENT REQUESTS
+# --------------------------------------------------
+
 def send_document_request(client, endpoint, headers=None):
 
     if endpoint == "/upload-pdf":
@@ -59,7 +86,10 @@ def send_document_request(client, endpoint, headers=None):
         )
 
 
-# Test all document endpoints without an authentication token
+# --------------------------------------------------
+# AUTHENTICATION TESTS
+# --------------------------------------------------
+
 @pytest.mark.parametrize(
     "endpoint",
     [
@@ -78,7 +108,6 @@ def test_document_endpoint_without_token(client, endpoint):
     assert response.status_code == 401
 
 
-# Test all document endpoints with an invalid authentication token
 @pytest.mark.parametrize(
     "endpoint",
     [
@@ -99,7 +128,11 @@ def test_document_endpoint_with_invalid_token(client, endpoint):
 
     assert response.status_code == 401
 
-# Create a sample authenticated user
+
+# --------------------------------------------------
+# MOCK AUTHENTICATED USER
+# --------------------------------------------------
+
 def create_authenticated_user():
     return SimpleNamespace(
         id=1,
@@ -109,7 +142,10 @@ def create_authenticated_user():
     )
 
 
-# Test successful PDF upload by authenticated user
+# --------------------------------------------------
+# AUTHENTICATED PDF UPLOAD TEST
+# --------------------------------------------------
+
 def test_upload_pdf_authenticated(client, monkeypatch):
 
     app.dependency_overrides[get_current_user] = (
@@ -144,9 +180,10 @@ def test_upload_pdf_authenticated(client, monkeypatch):
         app.dependency_overrides.pop(get_current_user, None)
 
 
+# --------------------------------------------------
+# AUTHENTICATED DOCUMENT QUESTION TEST
+# --------------------------------------------------
 
-
-# Test successful document question answering
 def test_ask_document_authenticated(client, monkeypatch):
 
     app.dependency_overrides[get_current_user] = (
@@ -181,8 +218,16 @@ def test_ask_document_authenticated(client, monkeypatch):
     finally:
         app.dependency_overrides.pop(get_current_user, None)
 
-# Test successful PDF analysis by authenticated user
-def test_analyze_pdf_authenticated(client, monkeypatch):
+
+# --------------------------------------------------
+# AUTHENTICATED PDF ANALYSIS TEST
+# --------------------------------------------------
+
+def test_analyze_pdf_authenticated(
+    client,
+    monkeypatch,
+    mock_database_session
+):
 
     app.dependency_overrides[get_current_user] = (
         lambda: create_authenticated_user()
@@ -192,7 +237,10 @@ def test_analyze_pdf_authenticated(client, monkeypatch):
         document_routes,
         "extract_pages_from_pdf",
         lambda pdf_bytes: [
-            {"page_number": 1, "text": "Sample report"}
+            {
+                "page_number": 1,
+                "text": "Sample report"
+            }
         ]
     )
 
@@ -205,7 +253,7 @@ def test_analyze_pdf_authenticated(client, monkeypatch):
     monkeypatch.setattr(
         document_routes,
         "answer_from_document_top3",
-        lambda question, chunks: {
+        lambda question, chunks, language: {
             "answer": "Your report contains sample information.",
             "sources": [
                 {
@@ -236,6 +284,11 @@ def test_analyze_pdf_authenticated(client, monkeypatch):
         assert response.json()["status"] == "success"
         assert response.json()["source_page"] == 1
         assert response.json()["source_pages"] == [1]
+
+        # Verify that report activity was saved.
+        mock_database_session.add.assert_called_once()
+        mock_database_session.commit.assert_called_once()
+        mock_database_session.refresh.assert_called_once()
 
     finally:
         app.dependency_overrides.pop(get_current_user, None)

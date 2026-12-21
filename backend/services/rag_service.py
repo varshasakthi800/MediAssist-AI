@@ -6,7 +6,10 @@ from backend.services.ai_service import generate_response
 
 
 # Existing RAG function for ordinary text chunks
-def answer_from_document(question: str, chunks: list[str]):
+def answer_from_document(
+    question: str,
+    chunks: list[str]
+):
 
     relevant_chunk, similarity_score = find_most_relevant_chunk(
         question, chunks
@@ -40,21 +43,16 @@ def answer_from_document(question: str, chunks: list[str]):
     }
 
 
-# New RAG function that preserves PDF page numbers
+# Page-aware PDF answer function
 def answer_from_pdf(question: str, chunks: list[dict]):
 
-    # Find the most relevant page-aware chunk
     relevant_chunk, similarity_score = find_most_relevant_page_chunk(
         question, chunks
     )
 
-    # Extract its text
     source_text = relevant_chunk["text"]
-
-    # Extract its original PDF page number
     page_number = relevant_chunk["page_number"]
 
-    # Prepare the prompt for the AI model
     prompt = f"""
     Answer the user's question using the medical document
     information provided below.
@@ -74,10 +72,8 @@ def answer_from_pdf(question: str, chunks: list[dict]):
     6. Encourage the user to consult a qualified healthcare professional.
     """
 
-    # Generate the AI answer
     answer = generate_response(prompt)
 
-    # Return answer, source, page number and similarity score
     return {
         "answer": answer,
         "source": source_text,
@@ -85,19 +81,17 @@ def answer_from_pdf(question: str, chunks: list[dict]):
         "similarity_score": round(similarity_score, 4)
     }
 
-# Function to generate answers using page-aware document retrieval
+
+# Page-aware document answer function
 def answer_from_document_pages(question: str, chunks: list[dict]):
 
-    # Find the most relevant chunk and its similarity score
     relevant_chunk, similarity_score = find_most_relevant_page_chunk(
         question, chunks
     )
 
-    # Extract the text and page number
     source_text = relevant_chunk["text"]
     page_number = relevant_chunk["page_number"]
 
-    # Prepare the prompt for the AI model
     prompt = f"""
     Answer the user's question using the medical document
     information provided below.
@@ -117,10 +111,8 @@ def answer_from_document_pages(question: str, chunks: list[dict]):
     6. Encourage the user to consult a qualified healthcare professional.
     """
 
-    # Generate the AI answer
     answer = generate_response(prompt)
 
-    # Return the answer and its source information
     return {
         "answer": answer,
         "source": source_text,
@@ -128,8 +120,48 @@ def answer_from_document_pages(question: str, chunks: list[dict]):
         "similarity_score": round(similarity_score, 4)
     }
 
-# Function to generate answers using Top-3 document retrieval
-def answer_from_document_top3(question: str, chunks: list[dict]):
+
+# Localized message when relevant document information is unavailable
+NO_RELEVANT_INFORMATION = {
+    "English": (
+        "I couldn't find sufficiently relevant information in the "
+        "uploaded medical document to answer your question. "
+        "Please check the document or rephrase your question."
+    ),
+    "Tamil": (
+        "உங்கள் கேள்விக்குப் பதிலளிக்க, பதிவேற்றிய மருத்துவ "
+        "ஆவணத்தில் போதுமான தொடர்புடைய தகவல் கிடைக்கவில்லை. "
+        "ஆவணத்தைச் சரிபார்க்கவும் அல்லது கேள்வியை வேறு விதமாகக் கேட்கவும்."
+    ),
+    "Hindi": (
+        "आपके प्रश्न का उत्तर देने के लिए अपलोड किए गए चिकित्सा "
+        "दस्तावेज़ में पर्याप्त संबंधित जानकारी नहीं मिली। "
+        "कृपया दस्तावेज़ जाँचें या अपना प्रश्न दोबारा पूछें।"
+    ),
+    "Telugu": (
+        "మీ ప్రశ్నకు సమాధానం ఇవ్వడానికి అప్‌లోడ్ చేసిన వైద్య "
+        "పత్రంలో తగిన సంబంధిత సమాచారం కనుగొనబడలేదు. "
+        "దయచేసి పత్రాన్ని తనిఖీ చేయండి లేదా మీ ప్రశ్నను మళ్లీ అడగండి."
+    ),
+    "Kannada": (
+        "ನಿಮ್ಮ ಪ್ರಶ್ನೆಗೆ ಉತ್ತರಿಸಲು ಅಪ್‌ಲೋಡ್ ಮಾಡಿದ ವೈದ್ಯಕೀಯ "
+        "ದಾಖಲೆಯಲ್ಲಿ ಸಾಕಷ್ಟು ಸಂಬಂಧಿತ ಮಾಹಿತಿ ಕಂಡುಬಂದಿಲ್ಲ. "
+        "ದಯವಿಟ್ಟು ದಾಖಲೆಯನ್ನು ಪರಿಶೀಲಿಸಿ ಅಥವಾ ಪ್ರಶ್ನೆಯನ್ನು ಮತ್ತೆ ಕೇಳಿ."
+    ),
+    "Malayalam": (
+        "നിങ്ങളുടെ ചോദ്യത്തിന് ഉത്തരം നൽകാൻ അപ്‌ലോഡ് ചെയ്ത "
+        "മെഡിക്കൽ രേഖയിൽ മതിയായ ബന്ധപ്പെട്ട വിവരങ്ങൾ കണ്ടെത്താനായില്ല. "
+        "ദയവായി രേഖ പരിശോധിക്കുകയോ ചോദ്യം വീണ്ടും ചോദിക്കുകയോ ചെയ്യുക."
+    )
+}
+
+
+# Top-3 document retrieval with multilingual answer generation
+def answer_from_document_top3(
+    question: str,
+    chunks: list[dict],
+    language: str = "English"
+):
 
     # Retrieve the three most relevant chunks
     top_chunks = find_top_relevant_chunks(
@@ -137,17 +169,20 @@ def answer_from_document_top3(question: str, chunks: list[dict]):
         chunks,
         top_k=3,
         min_score=0.50
-
     )
-    # Check whether any relevant chunks were found
+
+    # Return a localized message if no relevant information is found
     if not top_chunks:
         return {
-            "answer": "I couldn't find sufficiently relevant information in the uploaded medical document to answer your question. Please check the document or rephrase your question.",
+            "answer": NO_RELEVANT_INFORMATION.get(
+                language,
+                NO_RELEVANT_INFORMATION["English"]
+            ),
             "sources": [],
             "source_pages": []
         }
 
-    # Combine the retrieved text for the AI prompt
+    # Combine retrieved document text
     document_context = "\n\n".join(
         [
             f"Page {chunk['page_number']}: {chunk['text']}"
@@ -155,7 +190,7 @@ def answer_from_document_top3(question: str, chunks: list[dict]):
         ]
     )
 
-    
+    # Prepare the RAG prompt
     prompt = f"""
     You are MediAssist AI, a responsible medical document assistant.
 
@@ -168,24 +203,36 @@ def answer_from_document_top3(question: str, chunks: list[dict]):
     USER QUESTION:
     {question}
 
+    REQUIRED RESPONSE LANGUAGE:
+    {language}
+
     STRICT INSTRUCTIONS:
 
-    1. Use only information explicitly available in the document.
-    2. Never invent medical values or missing information.
-    3. Do not assume whether a test was fasting or non-fasting.
-    4. Do not classify results as normal, abnormal, high, or low unless the document explicitly provides supporting reference ranges or interpretations.
-    5. Do not diagnose diseases or prescribe medicines.
-    6. If the requested information is unavailable, clearly say so.
-    7. Explain the available information in simple language.
-    8. Mention the relevant source page when appropriate.
-    9. Encourage users to consult qualified healthcare professionals for medical interpretation.
-    10. Clearly distinguish reported facts from missing information.
-"""
-    
-    # Generate the AI answer
-    answer = generate_response(prompt)
+    1. Write the complete answer in {language}.
+    2. Use simple, easy-to-understand language.
+    3. Preserve important medical terms in English in parentheses
+       when helpful.
+    4. Preserve all medical measurements, numbers, units,
+       and values exactly as provided in the document.
+    5. Use only information explicitly available in the document.
+    6. Never invent medical values or missing information.
+    7. Do not assume whether a test was fasting or non-fasting.
+    8. Do not classify results as normal, abnormal, high, or low
+       unless the document explicitly provides supporting
+       reference ranges or interpretations.
+    9. Do not diagnose diseases or prescribe medicines.
+    10. If the requested information is unavailable, clearly
+        say so in {language}.
+    11. Mention the relevant source page when appropriate.
+    12. Encourage users to consult qualified healthcare
+        professionals for medical interpretation.
+    13. Clearly distinguish reported facts from missing information.
+    """
 
-    # Return the answer and retrieved source information
+    # Generate the answer in the selected language
+    answer = generate_response(prompt, language)
+
+    # Return answer and original source information
     return {
         "answer": answer,
         "sources": top_chunks,
@@ -195,4 +242,3 @@ def answer_from_document_top3(question: str, chunks: list[dict]):
             )
         )
     }
-

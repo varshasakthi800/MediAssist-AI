@@ -1,5 +1,6 @@
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
 from backend.database.database import get_db
@@ -23,13 +24,47 @@ router = APIRouter(
 )
 
 
+# Shared login validation
+def authenticate_user(email: str, password: str, db: Session):
+    user = get_user_by_email(db, email)
+
+    if not user or not verify_password(
+        password,
+        user.hashed_password
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password.",
+            headers={"WWW-Authenticate": "Bearer"}
+        )
+
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account is inactive."
+        )
+
+    return user
+
+
+# Create JWT token
+def generate_token(user_id: int):
+    access_token = create_access_token(
+        data={"sub": str(user_id)}
+    )
+
+    return TokenResponse(
+        access_token=access_token,
+        token_type="bearer"
+    )
+
+
 # User registration endpoint
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 def register_user(
     user_data: RegisterRequest,
     db: Session = Depends(get_db)
 ):
-    # Check whether the email already exists
     existing_user = get_user_by_email(
         db,
         user_data.email
@@ -41,10 +76,8 @@ def register_user(
             detail="Email is already registered."
         )
 
-    # Hash the password before storing it
     hashed_password = hash_password(user_data.password)
 
-    # Save the new user in PostgreSQL
     new_user = create_user(
         db=db,
         full_name=user_data.full_name,
@@ -52,7 +85,6 @@ def register_user(
         hashed_password=hashed_password
     )
 
-    # Return safe user information
     return {
         "message": "User registered successfully.",
         "user": {
@@ -63,43 +95,32 @@ def register_user(
     }
 
 
-# User login endpoint
+# Frontend login endpoint (JSON)
 @router.post("/login", response_model=TokenResponse)
 def login_user(
     user_data: LoginRequest,
     db: Session = Depends(get_db)
 ):
-    # Find the user by email
-    user = get_user_by_email(
-        db,
-        user_data.email
-    )
-
-    # Reject unknown users or incorrect passwords
-    if not user or not verify_password(
+    user = authenticate_user(
+        user_data.email,
         user_data.password,
-        user.hashed_password
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password.",
-            headers={"WWW-Authenticate": "Bearer"}
-        )
-
-    # Reject inactive accounts
-    if not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="This account is inactive."
-        )
-
-    # Create JWT token containing the user's ID
-    access_token = create_access_token(
-        data={"sub": str(user.id)}
+        db
     )
 
-    # Return the access token
-    return TokenResponse(
-        access_token=access_token,
-        token_type="bearer"
+    return generate_token(user.id)
+
+
+# Swagger OAuth2 login endpoint (Form Data)
+@router.post("/token", response_model=TokenResponse)
+def swagger_login(
+    form_data: OAuth2PasswordRequestForm = Depends(),
+    db: Session = Depends(get_db)
+):
+    # Swagger's username field contains the user's email.
+    user = authenticate_user(
+        form_data.username,
+        form_data.password,
+        db
     )
+
+    return generate_token(user.id)

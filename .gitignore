@@ -26,3 +26,31 @@ Thumbs.db
 
 # Logs
 *.log
+# Frontend dependencies and build files
+frontend/node_modules/
+frontend/dist/
+
+# Frontend environment files
+frontend/.env
+frontend/.env.*
+
+# Sensitive cryptographic keys
+private_key.pem
+
+# Local database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Python environment variables
+.env
+.env.*
+
+# Frontend production environment files
+frontend/.env
+frontend/.env.*
+
+# Build and temporary files
+dist/
+build/
+public_key.pem

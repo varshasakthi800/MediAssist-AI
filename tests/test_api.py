@@ -1,33 +1,36 @@
 
-
-# Import patch to mock functions during testing
-from unittest.mock import patch
-
-# Import pytest and SimpleNamespace
-import pytest
+from unittest.mock import patch, MagicMock
 from types import SimpleNamespace
 
-# Import FastAPI TestClient
+import pytest
 from fastapi.testclient import TestClient
 
-# Import our FastAPI application
 from backend.main import app
-
-# Import authentication dependency
+from backend.database.database import get_db
 from backend.services.auth_service import get_current_user
 
 
-# Create a test client
-client = TestClient(app)
+# --------------------------------------------------
+# TEST DATABASE SESSION
+# --------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def mock_database_session():
+    mock_db = MagicMock()
+
+    app.dependency_overrides[get_db] = lambda: mock_db
+
+    yield mock_db
+
+    app.dependency_overrides.pop(get_db, None)
 
 
 # --------------------------------------------------
-# MOCK AUTHENTICATED USER FOR API FUNCTIONAL TESTS
+# MOCK AUTHENTICATED USER
 # --------------------------------------------------
 
 @pytest.fixture(autouse=True)
 def mock_authenticated_user():
-    # Create a sample authenticated user
     user = SimpleNamespace(
         id=1,
         full_name="Test User",
@@ -35,21 +38,25 @@ def mock_authenticated_user():
         is_active=True
     )
 
-    # Save any existing dependency override
-    previous_override = app.dependency_overrides.get(get_current_user)
+    previous_override = app.dependency_overrides.get(
+        get_current_user
+    )
 
-    # Override authentication for these functional tests
     app.dependency_overrides[get_current_user] = lambda: user
 
-    yield
+    yield user
 
-    # Restore the original dependency override
     if previous_override is not None:
         app.dependency_overrides[get_current_user] = previous_override
     else:
         app.dependency_overrides.pop(get_current_user, None)
 
 
+# --------------------------------------------------
+# TEST CLIENT
+# --------------------------------------------------
+
+client = TestClient(app)
 
 
 # --------------------------------------------------
@@ -84,9 +91,20 @@ def test_health_endpoint():
 # CHAT ENDPOINT TESTS
 # --------------------------------------------------
 
+@patch("backend.routes.chat_routes.create_message")
+@patch(
+    "backend.routes.chat_routes.create_conversation",
+    return_value=SimpleNamespace(id=101)
+)
 @patch("backend.routes.chat_routes.generate_response")
-def test_chat_success(mock_generate_response):
-    mock_generate_response.return_value = "Hello! How can I help you?"
+def test_chat_success(
+    mock_generate_response,
+    mock_create_conversation,
+    mock_create_message
+):
+    mock_generate_response.return_value = (
+        "Hello! How can I help you?"
+    )
 
     response = client.post(
         "/chat",
@@ -96,15 +114,31 @@ def test_chat_success(mock_generate_response):
     assert response.status_code == 200
     assert response.json() == {
         "response": "Hello! How can I help you?",
-        "status": "success"
+        "status": "success",
+        "conversation_id": 101
     }
 
-    mock_generate_response.assert_called_once_with("Hello")
+    mock_generate_response.assert_called_once_with(
+        "Hello",
+        "English"
+    )
+
+    mock_create_conversation.assert_called_once()
+    assert mock_create_message.call_count == 2
 
 
+@patch(
+    "backend.routes.chat_routes.create_conversation",
+    return_value=SimpleNamespace(id=101)
+)
 @patch("backend.routes.chat_routes.generate_response")
-def test_chat_failure(mock_generate_response):
-    mock_generate_response.side_effect = Exception("AI service unavailable")
+def test_chat_failure(
+    mock_generate_response,
+    mock_create_conversation
+):
+    mock_generate_response.side_effect = Exception(
+        "AI service unavailable"
+    )
 
     response = client.post(
         "/chat",
@@ -113,7 +147,7 @@ def test_chat_failure(mock_generate_response):
 
     assert response.status_code == 502
     assert response.json()["detail"] == (
-        "Unable to generate AI response. Check the server terminal."
+        "Unable to generate or save the chat response."
     )
 
 
@@ -175,7 +209,9 @@ def test_upload_pdf_invalid_extension():
     )
 
     assert response.status_code == 400
-    assert response.json()["detail"] == "Please upload a PDF file."
+    assert response.json()["detail"] == (
+        "Please upload a PDF file."
+    )
 
 
 def test_upload_pdf_too_large():
@@ -242,7 +278,9 @@ def test_ask_document_success(mock_answer):
     assert response.json()["answer"] == (
         "Your glucose level is 95 mg/dL."
     )
-    assert response.json()["source"] == "Blood Glucose: 95 mg/dL"
+    assert response.json()["source"] == (
+        "Blood Glucose: 95 mg/dL"
+    )
     assert response.json()["similarity_score"] == 0.85
     assert response.json()["status"] == "success"
 
@@ -271,13 +309,15 @@ def test_ask_document_failure(mock_answer):
 # ANALYZE PDF ENDPOINT TESTS
 # --------------------------------------------------
 
+@patch("backend.routes.document_routes.ReportAnalysis")
 @patch("backend.routes.document_routes.answer_from_document_top3")
 @patch("backend.routes.document_routes.chunk_pages")
 @patch("backend.routes.document_routes.extract_pages_from_pdf")
 def test_analyze_pdf_success(
     mock_extract_pages,
     mock_chunk_pages,
-    mock_answer
+    mock_answer,
+    mock_report_analysis
 ):
     mock_extract_pages.return_value = [
         {
@@ -324,21 +364,29 @@ def test_analyze_pdf_success(
     data = response.json()
 
     assert data["filename"] == "sample.pdf"
-    assert data["question"] == "What is my blood glucose level?"
-    assert data["answer"] == "Your blood glucose level is 95 mg/dL."
+    assert data["question"] == (
+        "What is my blood glucose level?"
+    )
+    assert data["answer"] == (
+        "Your blood glucose level is 95 mg/dL."
+    )
     assert data["source"] == "Blood Glucose: 95 mg/dL"
     assert data["source_page"] == 1
     assert data["source_pages"] == [1]
     assert data["status"] == "success"
 
+    mock_report_analysis.assert_called_once()
 
+
+@patch("backend.routes.document_routes.ReportAnalysis")
 @patch("backend.routes.document_routes.answer_from_document_top3")
 @patch("backend.routes.document_routes.chunk_pages")
 @patch("backend.routes.document_routes.extract_pages_from_pdf")
 def test_analyze_pdf_no_relevant_information(
     mock_extract_pages,
     mock_chunk_pages,
-    mock_answer
+    mock_answer,
+    mock_report_analysis
 ):
     mock_extract_pages.return_value = [
         {
@@ -355,7 +403,9 @@ def test_analyze_pdf_no_relevant_information(
     ]
 
     mock_answer.return_value = {
-        "answer": "The uploaded document does not contain relevant information.",
+        "answer": (
+            "The uploaded document does not contain relevant information."
+        ),
         "sources": [],
         "source_pages": []
     }
@@ -386,6 +436,8 @@ def test_analyze_pdf_no_relevant_information(
     assert data["sources"] == []
     assert data["source_pages"] == []
     assert data["status"] == "success"
+
+    mock_report_analysis.assert_called_once()
 
 
 def test_analyze_pdf_invalid_extension():
@@ -446,7 +498,9 @@ def test_analyze_pdf_empty_question():
 
 @patch("backend.routes.document_routes.extract_pages_from_pdf")
 def test_analyze_pdf_extraction_failure(mock_extract_pages):
-    mock_extract_pages.side_effect = Exception("PDF extraction error")
+    mock_extract_pages.side_effect = Exception(
+        "PDF extraction error"
+    )
 
     response = client.post(
         "/analyze-pdf",
