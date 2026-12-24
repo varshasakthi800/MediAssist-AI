@@ -1,159 +1,173 @@
 
-# Import cosine similarity functionality
-from sentence_transformers import util
+import math
 
-# Import our existing embedding function
-from backend.services.embedding_service import generate_embedding
+from backend.services.embedding_service import (
+    generate_embedding,
+    generate_embeddings
+)
+
+
+def cosine_similarity(
+    embedding_a: list[float],
+    embedding_b: list[float]
+) -> float:
+    """Calculate cosine similarity between two embeddings."""
+
+    if len(embedding_a) != len(embedding_b):
+        raise ValueError("Embedding dimensions do not match.")
+
+    dot_product = sum(
+        a * b for a, b in zip(embedding_a, embedding_b)
+    )
+
+    magnitude_a = math.sqrt(sum(a * a for a in embedding_a))
+    magnitude_b = math.sqrt(sum(b * b for b in embedding_b))
+
+    if magnitude_a == 0 or magnitude_b == 0:
+        return 0.0
+
+    return dot_product / (magnitude_a * magnitude_b)
+
 
 # Find the most relevant text chunk
 def find_most_relevant_chunk(question: str, chunks: list[str]):
 
-    # Check whether the question is empty
     if not question.strip():
         raise ValueError("Question cannot be empty.")
 
-    # Check whether any text chunks are available
     if not chunks:
         raise ValueError("No text chunks available.")
 
-    # Convert the user's question into an embedding
-    question_embedding = generate_embedding(question)
+    valid_chunks = [
+        chunk for chunk in chunks
+        if isinstance(chunk, str) and chunk.strip()
+    ]
 
-    # Store the best matching chunk and its score
-    best_chunk = None
-    best_score = -1
-
-    # Compare the question with every text chunk
-    for chunk in chunks:
-
-        # Skip empty chunks
-        if not chunk.strip():
-            continue
-
-        # Convert the current chunk into an embedding
-        chunk_embedding = generate_embedding(chunk)
-
-        # Calculate cosine similarity
-        similarity = util.cos_sim(
-            question_embedding,
-            chunk_embedding
-        ).item()
-
-        # Update the best match if this score is higher
-        if similarity > best_score:
-            best_score = similarity
-            best_chunk = chunk
-
-    # Check whether a valid chunk was found
-    if best_chunk is None:
+    if not valid_chunks:
         raise ValueError("No valid text chunks found.")
 
-    # Return the best matching chunk and similarity score
-    return best_chunk, best_score
+    question_embedding = generate_embedding(question)
+
+    chunk_embeddings = generate_embeddings(valid_chunks)
+
+    best_index = -1
+    best_score = -1.0
+
+    for index, chunk_embedding in enumerate(chunk_embeddings):
+
+        similarity = cosine_similarity(
+            question_embedding,
+            chunk_embedding
+        )
+
+        if similarity > best_score:
+            best_score = similarity
+            best_index = index
+
+    return valid_chunks[best_index], best_score
+
 
 # Find the most relevant chunk while preserving its PDF page number
-def find_most_relevant_page_chunk(question: str, chunks: list[dict]):
+def find_most_relevant_page_chunk(
+    question: str,
+    chunks: list[dict]
+):
 
-    # Check whether the question is empty
     if not question.strip():
         raise ValueError("Question cannot be empty.")
 
-    # Check whether chunks are available
     if not chunks:
         raise ValueError("No text chunks available.")
 
-    # Generate embedding for the user's question
-    question_embedding = generate_embedding(question)
+    valid_chunks = [
+        chunk for chunk in chunks
+        if isinstance(chunk.get("text"), str)
+        and chunk["text"].strip()
+    ]
 
-    best_chunk = None
-    best_score = -1
-
-    # Compare the question with every chunk
-    for chunk in chunks:
-
-        chunk_text = chunk["text"]
-
-        if not chunk_text.strip():
-            continue
-
-        # Generate embedding for the chunk text
-        chunk_embedding = generate_embedding(chunk_text)
-
-        # Calculate cosine similarity
-        similarity = util.cos_sim(
-            question_embedding,
-            chunk_embedding
-        ).item()
-
-        # Keep the chunk with the highest similarity
-        if similarity > best_score:
-            best_score = similarity
-            best_chunk = chunk
-
-    # Check whether a valid chunk was found
-    if best_chunk is None:
+    if not valid_chunks:
         raise ValueError("No valid text chunks found.")
 
-    return best_chunk, best_score
+    question_embedding = generate_embedding(question)
+
+    chunk_embeddings = generate_embeddings([
+        chunk["text"] for chunk in valid_chunks
+    ])
+
+    best_index = -1
+    best_score = -1.0
+
+    for index, chunk_embedding in enumerate(chunk_embeddings):
+
+        similarity = cosine_similarity(
+            question_embedding,
+            chunk_embedding
+        )
+
+        if similarity > best_score:
+            best_score = similarity
+            best_index = index
+
+    return valid_chunks[best_index], best_score
 
 
-
+# Find the top K most relevant document chunks
 def find_top_relevant_chunks(
     question: str,
     chunks: list[dict],
     top_k: int = 3,
     min_score: float = 0.30
 ):
-    # Check whether the question is empty
+
     if not question.strip():
         raise ValueError("Question cannot be empty.")
 
-    # Check whether chunks are available
     if not chunks:
         raise ValueError("No text chunks available.")
 
-    # Check whether top_k is valid
     if top_k <= 0:
         raise ValueError("top_k must be greater than zero.")
 
-    # Check whether the similarity threshold is valid
     if not -1 <= min_score <= 1:
         raise ValueError("min_score must be between -1 and 1.")
 
-    # Convert the question into an embedding
+    valid_chunks = [
+        chunk for chunk in chunks
+        if isinstance(chunk.get("text"), str)
+        and chunk["text"].strip()
+    ]
+
+    if not valid_chunks:
+        return []
+
     question_embedding = generate_embedding(question)
+
+    chunk_embeddings = generate_embeddings([
+        chunk["text"] for chunk in valid_chunks
+    ])
 
     scored_chunks = []
 
-    # Compare the question with every chunk
-    for chunk in chunks:
-        chunk_text = chunk["text"]
+    for chunk, chunk_embedding in zip(
+        valid_chunks,
+        chunk_embeddings
+    ):
 
-        if not chunk_text.strip():
-            continue
-
-        chunk_embedding = generate_embedding(chunk_text)
-
-        # Calculate cosine similarity
-        similarity = util.cos_sim(
+        similarity = cosine_similarity(
             question_embedding,
             chunk_embedding
-        ).item()
+        )
 
-        # Keep only sufficiently relevant chunks
         if similarity >= min_score:
             scored_chunks.append({
                 "page_number": chunk["page_number"],
-                "text": chunk_text,
+                "text": chunk["text"],
                 "similarity_score": similarity
             })
 
-    # Arrange chunks from highest to lowest similarity
     scored_chunks.sort(
         key=lambda item: item["similarity_score"],
         reverse=True
     )
 
-    # Return only the top K relevant chunks
     return scored_chunks[:top_k]
-
